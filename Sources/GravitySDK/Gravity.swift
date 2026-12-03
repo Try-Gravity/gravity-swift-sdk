@@ -4,6 +4,8 @@ import FoundationNetworking
 #endif
 #if canImport(UIKit) && !os(watchOS)
 import UIKit
+#elseif canImport(AppKit) && os(macOS)
+import AppKit
 #endif
 
 /// Gravity SDK for fetching contextual ads from the Gravity engine.
@@ -328,6 +330,9 @@ public final class Gravity: Sendable {
         #if canImport(UIKit) && !os(watchOS)
         if handleDeeplinkClick(ad, url: url) { return }
         UIApplication.shared.open(url)
+        #elseif canImport(AppKit) && os(macOS)
+        if handleDeeplinkClick(ad, url: url) { return }
+        NSWorkspace.shared.open(url)
         #endif
     }
 
@@ -366,6 +371,8 @@ public final class Gravity: Sendable {
         return await withCheckedContinuation { continuation in
             UIApplication.shared.open(url, options: [:]) { continuation.resume(returning: $0) }
         }
+        #elseif canImport(AppKit) && os(macOS)
+        return NSWorkspace.shared.open(url)
         #else
         return false
         #endif

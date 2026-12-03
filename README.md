@@ -1,6 +1,6 @@
 # gravity-ios
 
-Swift SDK for requesting ads from the [Gravity](https://trygravity.ai) API. Transport supports iOS 15+, macOS 12+, tvOS 15+, and watchOS 8+. Frame/PSP-1 SwiftUI/UIKit rendering is available on iOS 15+ only; tvOS retains its basic native card.
+Swift SDK for requesting ads from the [Gravity](https://trygravity.ai) API. Transport supports iOS 15+, macOS 12+, tvOS 15+, and watchOS 8+. Frame/PSP-1 SwiftUI/UIKit rendering is available on iOS 15+ only; tvOS retains its basic native card. `GravityInlineAd` renders plain inline text ads with automatic impression and viewability tracking on iOS 15+, tvOS 15+, and macOS 12+.
 
 The canonical source is this monorepo package. `VERSION` is the SDK version; the public Swift repository is the release mirror.
 
@@ -182,6 +182,19 @@ Gravity(
 ```
 
 `getAds()` never throws. Failures before an HTTP response return status `0`; HTTP responses preserve their status code.
+
+### Inline text ads
+
+Use `GravityInlineAd` (iOS 15+, tvOS 15+, macOS 12+) or `GravityInlineAdFormat` (`split`, `markdown`, `attributedString`) for plain inline text ads without a card or border.
+
+```swift
+GravityInlineAd(ad: ad, gravity: gravity)
+
+// Override whether only the brand name (.brand, default) or the full ad sentence (.full) is linked.
+// Precedence: explicit linkMode > server ad.inlineLinkMode > .brand
+GravityInlineAd(ad: ad, gravity: gravity, linkMode: .full)
+let markdown = GravityInlineAdFormat.markdown(ad, linkMode: .full)
+```
 
 ### Privacy / consent
 
