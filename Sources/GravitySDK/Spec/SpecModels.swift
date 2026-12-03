@@ -186,10 +186,10 @@ public struct RendererSpec: Codable, Sendable {
     }
 
     /// The `$token` base of a style's `background`, or `nil` when absent or
-    /// not a token color (mirror of `tokenBase` in psp.ts).
+    /// not a visible token color.
     private static func backgroundToken(_ style: [String: SpecStyleValue]?) -> String? {
         guard let raw = style?["background"],
-              let ref = SpecColorRef.parse(raw), !ref.isTransparent else { return nil }
+              let ref = SpecColorRef.parse(raw), ref.alpha > 0 else { return nil }
         return ref.token
     }
 

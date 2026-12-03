@@ -4,6 +4,8 @@ import FoundationNetworking
 #endif
 #if canImport(UIKit) && !os(watchOS)
 import UIKit
+#elseif canImport(AppKit) && os(macOS)
+import AppKit
 #endif
 
 /// Gravity SDK for fetching contextual ads from the Gravity engine.
@@ -243,8 +245,8 @@ public final class Gravity: Sendable {
                 )
             }
 
-            if httpResponse.statusCode == 204 {
-                return AdResult(ads: [], status: 204, elapsedMs: elapsed, error: nil)
+            if httpResponse.statusCode == 204 || (httpResponse.statusCode == 202 && responseData.isEmpty) {
+                return AdResult(ads: [], status: httpResponse.statusCode, elapsedMs: elapsed, error: nil)
             }
 
             guard (200...299).contains(httpResponse.statusCode) else {
@@ -257,7 +259,7 @@ public final class Gravity: Sendable {
             }
 
             do {
-                let ads = try JSONDecoder().decode([AdResponse].self, from: responseData)
+                let ads = try JSONDecoder().decode([AdResponse.Wire].self, from: responseData).map(\.ad)
                 return AdResult(
                     ads: ads,
                     status: httpResponse.statusCode,
@@ -269,7 +271,7 @@ public final class Gravity: Sendable {
                     ads: [],
                     status: httpResponse.statusCode,
                     elapsedMs: elapsed,
-                    error: "Failed to decode ad response: \(error.localizedDescription)"
+                    error: "Failed to parse ad response"
                 )
             }
         } catch {
@@ -328,6 +330,9 @@ public final class Gravity: Sendable {
         #if canImport(UIKit) && !os(watchOS)
         if handleDeeplinkClick(ad, url: url) { return }
         UIApplication.shared.open(url)
+        #elseif canImport(AppKit) && os(macOS)
+        if handleDeeplinkClick(ad, url: url) { return }
+        NSWorkspace.shared.open(url)
         #endif
     }
 
@@ -366,6 +371,8 @@ public final class Gravity: Sendable {
         return await withCheckedContinuation { continuation in
             UIApplication.shared.open(url, options: [:]) { continuation.resume(returning: $0) }
         }
+        #elseif canImport(AppKit) && os(macOS)
+        return NSWorkspace.shared.open(url)
         #else
         return false
         #endif
