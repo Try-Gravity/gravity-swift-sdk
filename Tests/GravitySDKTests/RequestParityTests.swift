@@ -42,7 +42,9 @@ final class RequestParityTests: XCTestCase {
         let placement = (request["placements"] as? [[String: Any]])?.first
         XCTAssertEqual(placement?["placement"] as? String, "below_response")
         XCTAssertEqual(placement?["placement_id"] as? String, "main")
-        XCTAssertEqual(placement?.count, 2)
+        for key in ["max_ad_text_chars", "units", "supportsPromptAction"] {
+            XCTAssertNil(placement?[key])
+        }
         for key in ["units", "alwaysReturn", "adLayout", "testAdFormat", "supportsPromptAction", "enableFrames"] {
             XCTAssertNil(request[key])
         }

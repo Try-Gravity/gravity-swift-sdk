@@ -1,6 +1,9 @@
 #if canImport(UIKit)
 import UIKit
 #endif
+#if canImport(AppKit) && os(macOS)
+import AppKit
+#endif
 #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(AppTrackingTransparency) && canImport(AdSupport)
 import AppTrackingTransparency
 import AdSupport
@@ -168,6 +171,35 @@ struct DeviceContext: Sendable {
         return (Int(screen.width * scale), Int(screen.height * scale))
         #else
         return (0, 0)
+        #endif
+    }
+
+    /// Logical screen width in points for automatic placement slot reporting.
+    static func defaultSlot() -> SlotSize? {
+        #if canImport(UIKit) && !os(watchOS)
+        let width = Int(UIScreen.main.bounds.width.rounded())
+        return width > 0 ? SlotSize(width: width) : nil
+        #elseif canImport(AppKit) && os(macOS)
+        guard let screen = NSScreen.main else { return nil }
+        let width = Int(screen.visibleFrame.width.rounded())
+        return width > 0 ? SlotSize(width: width) : nil
+        #else
+        return nil
+        #endif
+    }
+
+    /// Dynamic system body font size and family for automatic placement text reporting.
+    static func defaultTextMetrics() -> TextMetrics? {
+        #if canImport(UIKit) && !os(watchOS)
+        let raw = Double(UIFont.preferredFont(forTextStyle: .body).pointSize)
+        let clamped = min(32.0, max(10.0, raw.isFinite && raw > 0 ? raw : 17.0))
+        return TextMetrics(fontFamily: "-apple-system", fontSize: (clamped * 10).rounded() / 10)
+        #elseif canImport(AppKit) && os(macOS)
+        let raw = Double(NSFont.systemFontSize)
+        let clamped = min(32.0, max(10.0, raw.isFinite && raw > 0 ? raw : 13.0))
+        return TextMetrics(fontFamily: "-apple-system", fontSize: (clamped * 10).rounded() / 10)
+        #else
+        return nil
         #endif
     }
 }

@@ -413,6 +413,8 @@ final class SpecConformanceTests: XCTestCase {
         // A node's own background overrides the ancestor's for the comparison.
         let ownBackground = #"{"type": "box", "style": {"background": "$card"}, "children": [{"type": "text", "text": "AD", "style": {"color": "$card", "background": "$primary"}}]}"#
         XCTAssertTrue(try spec(ownBackground).hasDisclosure(rendering: ad))
+        let zeroAlphaBackground = ownBackground.replacingOccurrences(of: "$primary", with: "$primary/0")
+        XCTAssertFalse(try spec(zeroAlphaBackground).hasDisclosure(rendering: ad))
         // A contrasting color token on the same background stays a disclosure.
         let contrasting = #"{"type": "box", "style": {"background": "$card"}, "children": [{"type": "text", "text": "AD", "style": {"color": "$muted-foreground"}}]}"#
         XCTAssertTrue(try spec(contrasting).hasDisclosure(rendering: ad))

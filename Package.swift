@@ -40,7 +40,8 @@ let package = Package(
             dependencies: ["GravitySDK"],
             path: "Tests/GravitySDKTests",
             resources: [
-                .copy("SpecFixtures")
+                .copy("SpecFixtures"),
+                .copy("AdResponseFixtures")
             ]
         ),
     ]
