@@ -67,13 +67,13 @@ final class ConsentTests: XCTestCase {
 
     /// `readCMPConsent: false` must keep CMP storage out of requests entirely;
     /// an explicit `consent:` argument is still sent.
-    func testReadCMPConsentOptOut() {
+    func testReadCMPConsentOptOut() async {
         let standard = UserDefaults.standard
         standard.set("CPopt.out", forKey: "IABTCF_TCString")
         defer { standard.removeObject(forKey: "IABTCF_TCString") }
 
-        func body(_ gravity: Gravity, consent: ConsentSignal? = nil) -> [String: Any] {
-            gravity.buildRequestBody(
+        func body(_ gravity: Gravity, consent: ConsentSignal? = nil) async -> [String: Any] {
+            await gravity.buildRequestBody(
                 messages: [Message(role: "user", content: "hi")],
                 sessionId: "s", userId: "u", placements: [.belowResponse()],
                 userIP: nil, hashedIdentity: nil, extraUserFields: nil,
@@ -84,13 +84,13 @@ final class ConsentTests: XCTestCase {
 
         // honorATT: false keeps the host process's real ATT status (varies by
         // test platform) out of these CMP-focused assertions.
-        let onByDefault = body(Gravity(apiKey: "k", honorATT: false))
+        let onByDefault = await body(Gravity(apiKey: "k", honorATT: false))
         XCTAssertEqual((onByDefault["consent"] as? [String: Any])?["tcfString"] as? String, "CPopt.out")
 
-        let optedOut = body(Gravity(apiKey: "k", readCMPConsent: false, honorATT: false))
+        let optedOut = await body(Gravity(apiKey: "k", readCMPConsent: false, honorATT: false))
         XCTAssertNil(optedOut["consent"])
 
-        let explicit = body(
+        let explicit = await body(
             Gravity(apiKey: "k", readCMPConsent: false, honorATT: false),
             consent: ConsentSignal(usPrivacy: "1YNN")
         )
@@ -131,7 +131,7 @@ final class ConsentTests: XCTestCase {
         XCTAssertNil(ConsentSignal().toDict()["gppSid"])
     }
 
-    func testRequestBodyCarriesGPPAndExplicitValuesWin() {
+    func testRequestBodyCarriesGPPAndExplicitValuesWin() async {
         let standard = UserDefaults.standard
         standard.set("DBABMA~CPcmp", forKey: "IABGPP_HDR_GppString")
         standard.set("7", forKey: "IABGPP_GppSID")
@@ -140,8 +140,8 @@ final class ConsentTests: XCTestCase {
             standard.removeObject(forKey: "IABGPP_GppSID")
         }
 
-        func consent(_ explicit: ConsentSignal?) -> [String: Any]? {
-            Gravity(apiKey: "k", honorATT: false).buildRequestBody(
+        func consent(_ explicit: ConsentSignal?) async -> [String: Any]? {
+            await Gravity(apiKey: "k", honorATT: false).buildRequestBody(
                 messages: [Message(role: "user", content: "hi")],
                 sessionId: "s", userId: "u", placements: [.belowResponse()],
                 userIP: nil, hashedIdentity: nil, extraUserFields: nil,
@@ -150,11 +150,11 @@ final class ConsentTests: XCTestCase {
             )["consent"] as? [String: Any]
         }
 
-        let fromCMP = consent(nil)
+        let fromCMP = await consent(nil)
         XCTAssertEqual(fromCMP?["gpp"] as? String, "DBABMA~CPcmp")
         XCTAssertEqual(fromCMP?["gppSid"] as? [Int], [7])
 
-        let explicit = consent(ConsentSignal(gpc: true, gpp: "DBABMA~CPapp", gppSid: [8]))
+        let explicit = await consent(ConsentSignal(gpc: true, gpp: "DBABMA~CPapp", gppSid: [8]))
         XCTAssertEqual(explicit?["gpp"] as? String, "DBABMA~CPapp")
         XCTAssertEqual(explicit?["gppSid"] as? [Int], [8])
         XCTAssertEqual(explicit?["gpc"] as? Bool, true)

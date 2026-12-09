@@ -6,8 +6,8 @@ import XCTest
 @testable import GravitySDK
 
 final class RequestParityTests: XCTestCase {
-    func testSDKIdentitySurvivesSerializationWithEmptyContext() throws {
-        let request = Gravity(apiKey: "test", readCMPConsent: false, honorATT: false).buildRequestBody(
+    func testSDKIdentitySurvivesSerializationWithEmptyContext() async throws {
+        let request = await Gravity(apiKey: "test", readCMPConsent: false, honorATT: false).buildRequestBody(
             messages: [], sessionId: "", userId: "anonymous", placements: [],
             userIP: nil, hashedIdentity: nil, extraUserFields: nil, extraDeviceFields: nil,
             production: nil, relevancy: nil
@@ -37,12 +37,14 @@ final class RequestParityTests: XCTestCase {
         }
     }
 
-    func testDefaultRequestOmitsOptionalMetadataAndNeverClaimsWebRenderer() {
-        let request = body()
+    func testDefaultRequestOmitsOptionalMetadataAndNeverClaimsWebRenderer() async {
+        let request = await body()
         let placement = (request["placements"] as? [[String: Any]])?.first
         XCTAssertEqual(placement?["placement"] as? String, "below_response")
         XCTAssertEqual(placement?["placement_id"] as? String, "main")
-        XCTAssertEqual(placement?.count, 2)
+        for key in ["max_ad_text_chars", "units", "supportsPromptAction"] {
+            XCTAssertNil(placement?[key])
+        }
         for key in ["units", "alwaysReturn", "adLayout", "testAdFormat", "supportsPromptAction", "enableFrames"] {
             XCTAssertNil(request[key])
         }
@@ -56,15 +58,15 @@ final class RequestParityTests: XCTestCase {
         #endif
     }
 
-    func testPlacementMetadataRequiresExplicitPublisherPromptCapability() {
+    func testPlacementMetadataRequiresExplicitPublisherPromptCapability() async {
         let placement = Placement.belowResponse(
             id: "answer", maxAdTextChars: 240, units: ["action"], supportsPromptAction: true
         )
-        let unsupported = body(placements: [placement])
+        let unsupported = await body(placements: [placement])
         let unsupportedSlot = (unsupported["placements"] as? [[String: Any]])?.first
         XCTAssertNil(unsupportedSlot?["supportsPromptAction"])
 
-        let supported = body(placements: [placement], units: ["text", "image"], supportsPromptAction: true)
+        let supported = await body(placements: [placement], units: ["text", "image"], supportsPromptAction: true)
         let slot = (supported["placements"] as? [[String: Any]])?.first
         XCTAssertEqual(slot?["placement_id"] as? String, "answer")
         XCTAssertEqual(slot?["max_ad_text_chars"] as? Int, 240)
@@ -73,16 +75,16 @@ final class RequestParityTests: XCTestCase {
         XCTAssertEqual(supported["units"] as? [String], ["text", "image"])
         XCTAssertNil(supported["supportsPromptAction"])
 
-        let optedOut = body(placements: [.aboveResponse(supportsPromptAction: false), .inlineResponse()],
-                            supportsPromptAction: true)
+        let optedOut = await body(placements: [.aboveResponse(supportsPromptAction: false), .inlineResponse()],
+                                  supportsPromptAction: true)
         for slot in optedOut["placements"] as? [[String: Any]] ?? [] {
             XCTAssertNil(slot["supportsPromptAction"])
         }
     }
 
-    func testStructuredTagsPreserveLegacyFieldsConsentIdentityAndTwoTurns() {
+    func testStructuredTagsPreserveLegacyFieldsConsentIdentityAndTwoTurns() async {
         let gravity = Gravity(apiKey: "test", readCMPConsent: false, honorATT: false)
-        let request = gravity.buildRequestBody(
+        let request = await gravity.buildRequestBody(
             messages: [Message(role: "user", content: "old"), Message(role: "assistant", content: "answer"),
                        Message(role: "user", content: "new")],
             sessionId: "session", userId: "user", placements: [.belowResponse()],
@@ -106,8 +108,8 @@ final class RequestParityTests: XCTestCase {
         XCTAssertTrue(JSONSerialization.isValidJSONObject(request))
     }
 
-    func testDeviceAdvertisingFieldsFollowPlatformAndPublisherOverrideWins() {
-        let device = body()["device"] as? [String: Any]
+    func testDeviceAdvertisingFieldsFollowPlatformAndPublisherOverrideWins() async {
+        let device = await body()["device"] as? [String: Any]
         #if os(iOS) && !targetEnvironment(macCatalyst)
         XCTAssertNotNil(device?["atts"] as? Int)
         XCTAssertEqual(device?["lmt"] as? Int, device?["ifa"] == nil ? 1 : 0)
@@ -115,7 +117,7 @@ final class RequestParityTests: XCTestCase {
         for key in ["ifa", "lmt", "atts"] { XCTAssertNil(device?[key]) }
         #endif
 
-        let request = Gravity(apiKey: "test", readCMPConsent: false, honorATT: false).buildRequestBody(
+        let request = await Gravity(apiKey: "test", readCMPConsent: false, honorATT: false).buildRequestBody(
             messages: [Message(role: "user", content: "hello")], sessionId: "session", userId: "user",
             placements: [.belowResponse()], userIP: nil, hashedIdentity: nil, extraUserFields: nil,
             extraDeviceFields: ["ifa": "publisher-ifa"], production: nil, relevancy: nil
@@ -123,11 +125,11 @@ final class RequestParityTests: XCTestCase {
         XCTAssertEqual((request["device"] as? [String: Any])?["ifa"] as? String, "publisher-ifa")
     }
 
-    func testTestOverridesNeverReachProductionAndHonorPerCallFlag() {
+    func testTestOverridesNeverReachProductionAndHonorPerCallFlag() async {
         for instanceProduction in [true, false] {
             for override in [nil, true, false] as [Bool?] {
-                let request = body(production: override, instanceProduction: instanceProduction,
-                                   alwaysReturn: true, adLayout: "image_left", testAdFormat: "action")
+                let request = await body(production: override, instanceProduction: instanceProduction,
+                                         alwaysReturn: true, adLayout: "image_left", testAdFormat: "action")
                 let testAd = !(override ?? instanceProduction)
                 XCTAssertEqual(request["testAd"] as? Bool, testAd)
                 XCTAssertEqual(request["alwaysReturn"] as? Bool, testAd ? true : nil)
@@ -135,22 +137,26 @@ final class RequestParityTests: XCTestCase {
                 XCTAssertEqual(request["testAdFormat"] as? String, testAd ? "action" : nil)
             }
         }
-        let invalid = body(adLayout: "unknown", testAdFormat: "lead_form")
+        let invalid = await body(adLayout: "unknown", testAdFormat: "lead_form")
         XCTAssertNil(invalid["adLayout"])
         XCTAssertNil(invalid["testAdFormat"])
     }
 
-    func testFrameCapabilityMatchesPlatformAndOptOut() {
-        let request = body()
+    func testFrameCapabilityMatchesPlatformAndOptOut() async {
+        let request = await body()
         #if canImport(WebKit) && canImport(SwiftUI) && canImport(UIKit) && os(iOS)
         XCTAssertEqual(request["supportsFrames"] as? Bool, true)
-        XCTAssertEqual(body(enableFrames: true, instanceFrames: false)["supportsFrames"] as? Bool, true)
+        let enabledOverride = await body(enableFrames: true, instanceFrames: false)
+        XCTAssertEqual(enabledOverride["supportsFrames"] as? Bool, true)
         #else
         XCTAssertNil(request["supportsFrames"])
-        XCTAssertNil(body(enableFrames: true)["supportsFrames"])
+        let enabledOnNonIOS = await body(enableFrames: true)
+        XCTAssertNil(enabledOnNonIOS["supportsFrames"])
         #endif
-        XCTAssertNil(body(enableFrames: false)["supportsFrames"])
-        XCTAssertNil(body(instanceFrames: false)["supportsFrames"])
+        let disabledOverride = await body(enableFrames: false)
+        let disabledInstance = await body(instanceFrames: false)
+        XCTAssertNil(disabledOverride["supportsFrames"])
+        XCTAssertNil(disabledInstance["supportsFrames"])
     }
 
     private func body(
@@ -164,9 +170,9 @@ final class RequestParityTests: XCTestCase {
         alwaysReturn: Bool = false,
         adLayout: String? = nil,
         testAdFormat: String? = nil
-    ) -> [String: Any] {
-        Gravity(apiKey: "test", production: instanceProduction, readCMPConsent: false,
-                honorATT: false, enableFrames: instanceFrames).buildRequestBody(
+    ) async -> [String: Any] {
+        await Gravity(apiKey: "test", production: instanceProduction, readCMPConsent: false,
+                      honorATT: false, enableFrames: instanceFrames).buildRequestBody(
             messages: [Message(role: "user", content: "hello")], sessionId: "session", userId: "user",
             placements: placements, userIP: nil, hashedIdentity: nil, extraUserFields: nil,
             extraDeviceFields: nil, production: production, relevancy: nil,

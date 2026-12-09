@@ -4,6 +4,8 @@ import FoundationNetworking
 #endif
 #if canImport(UIKit) && !os(watchOS)
 import UIKit
+#elseif canImport(AppKit) && os(macOS)
+import AppKit
 #endif
 
 /// Gravity SDK for fetching contextual ads from the Gravity engine.
@@ -174,6 +176,8 @@ public final class Gravity: Sendable {
         usage: ModelUsage? = nil,
         tags: [String: Any]? = nil,
         units: [String]? = nil,
+        placementSelection: PlacementSelectionMode? = nil,
+        maxFilledPlacements: Int? = nil,
         enableFrames: Bool? = nil,
         supportsPromptAction: Bool = false,
         alwaysReturn: Bool = false,
@@ -182,7 +186,7 @@ public final class Gravity: Sendable {
     ) async -> AdResult {
         let start = Date()
         do {
-            let body = buildRequestBody(
+            let body = await buildRequestBody(
                 messages: messages,
                 sessionId: sessionId,
                 userId: userId,
@@ -197,6 +201,8 @@ public final class Gravity: Sendable {
                 usage: usage,
                 tags: tags,
                 units: units,
+                placementSelection: placementSelection,
+                maxFilledPlacements: maxFilledPlacements,
                 enableFrames: enableFrames,
                 supportsPromptAction: supportsPromptAction,
                 alwaysReturn: alwaysReturn,
@@ -243,8 +249,8 @@ public final class Gravity: Sendable {
                 )
             }
 
-            if httpResponse.statusCode == 204 {
-                return AdResult(ads: [], status: 204, elapsedMs: elapsed, error: nil)
+            if httpResponse.statusCode == 204 || (httpResponse.statusCode == 202 && responseData.isEmpty) {
+                return AdResult(ads: [], status: httpResponse.statusCode, elapsedMs: elapsed, error: nil)
             }
 
             guard (200...299).contains(httpResponse.statusCode) else {
@@ -257,7 +263,7 @@ public final class Gravity: Sendable {
             }
 
             do {
-                let ads = try JSONDecoder().decode([AdResponse].self, from: responseData)
+                let ads = try JSONDecoder().decode([AdResponse.Wire].self, from: responseData).map(\.ad)
                 return AdResult(
                     ads: ads,
                     status: httpResponse.statusCode,
@@ -269,7 +275,7 @@ public final class Gravity: Sendable {
                     ads: [],
                     status: httpResponse.statusCode,
                     elapsedMs: elapsed,
-                    error: "Failed to decode ad response: \(error.localizedDescription)"
+                    error: "Failed to parse ad response"
                 )
             }
         } catch {
@@ -328,6 +334,9 @@ public final class Gravity: Sendable {
         #if canImport(UIKit) && !os(watchOS)
         if handleDeeplinkClick(ad, url: url) { return }
         UIApplication.shared.open(url)
+        #elseif canImport(AppKit) && os(macOS)
+        if handleDeeplinkClick(ad, url: url) { return }
+        NSWorkspace.shared.open(url)
         #endif
     }
 
@@ -366,6 +375,8 @@ public final class Gravity: Sendable {
         return await withCheckedContinuation { continuation in
             UIApplication.shared.open(url, options: [:]) { continuation.resume(returning: $0) }
         }
+        #elseif canImport(AppKit) && os(macOS)
+        return NSWorkspace.shared.open(url)
         #else
         return false
         #endif
@@ -417,6 +428,13 @@ public final class Gravity: Sendable {
         }
     }
 
+    /// Return the ad matching `placementId`, or `nil` when the engine left
+    /// that slot unfilled (for example under `placementSelection: .auto`).
+    public static func ad(forPlacement placementId: String, in ads: [AdResponse]) -> AdResponse? {
+        guard !placementId.isEmpty else { return nil }
+        return ads.first { $0.placementId == placementId }
+    }
+
     public enum Sentiment: String, Sendable {
         case thumbsUp = "thumbs_up"
         case thumbsDown = "thumbs_down"
@@ -458,12 +476,14 @@ public final class Gravity: Sendable {
         usage: ModelUsage? = nil,
         tags: [String: Any]? = nil,
         units: [String]? = nil,
+        placementSelection: PlacementSelectionMode? = nil,
+        maxFilledPlacements: Int? = nil,
         enableFrames: Bool? = nil,
         supportsPromptAction: Bool = false,
         alwaysReturn: Bool = false,
         adLayout: String? = nil,
         testAdFormat: String? = nil
-    ) -> [String: Any] {
+    ) async -> [String: Any] {
         // Last 2 valid conversational messages
         let validMessages = messages
             .compactMap { $0.toDict() }
@@ -480,23 +500,39 @@ public final class Gravity: Sendable {
         }
         if let tags { user["tags"] = tags }
 
-        var device = DeviceContext.collect().toDict()
+        let (deviceContext, defaultSlot, defaultText) = await MainActor.run {
+            (
+                DeviceContext.collect(),
+                DeviceContext.defaultSlot(),
+                DeviceContext.defaultTextMetrics()
+            )
+        }
+        var device = deviceContext.toDict()
         if let ip = userIP { device["ip"] = ip }
         if let extra = extraDeviceFields {
             for (k, v) in extra { device[k] = v }
         }
-
         var body: [String: Any] = [
             "sdk": ["name": "gravity-ios", "version": ViewabilityBeacon.sdkVersion],
             "messages": Array(validMessages),
             "sessionId": sessionId,
-            "placements": placements.map { $0.toDict(supportsPromptAction: supportsPromptAction) },
+            "placements": placements.map {
+                $0.toDict(
+                    supportsPromptAction: supportsPromptAction,
+                    defaultSlot: defaultSlot,
+                    defaultText: defaultText
+                )
+            },
             "user": user,
             "device": device,
             "relevancy": relevancy ?? self.relevancy,
             "testAd": !(production ?? self.production),
         ]
         if let units { body["units"] = units }
+        if let placementSelection { body["placementSelection"] = placementSelection.rawValue }
+        if let maxFilledPlacements, maxFilledPlacements >= 1 {
+            body["maxFilledPlacements"] = maxFilledPlacements
+        }
         if !(production ?? self.production) {
             if alwaysReturn { body["alwaysReturn"] = true }
             if let adLayout, ["image_left", "image_right", "image_top"].contains(adLayout) {

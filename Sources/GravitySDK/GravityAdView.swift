@@ -22,6 +22,7 @@ public struct GravityAdView: View {
     private let onPrompt: PromptActionHandler?
     @Environment(\.colorScheme) private var colorScheme
     @State private var frameHeight: CGFloat = 160
+    @State private var cardWidth: CGFloat = UIScreen.main.bounds.width
     @State private var execution = PromptExecution()
 
     @State private var feedbackSent = false
@@ -100,111 +101,194 @@ public struct GravityAdView: View {
         }, completion: { _, _ in })
     }
 
-    private var nativeCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // VoiceOver reads the brand, disclosure, title and copy as one
-            // element whose activation does what tapping the card does.
-            VStack(alignment: .leading, spacing: 8) {
-                // Brand row
-                HStack(spacing: 6) {
-                    if let faviconURL = ad.favicon, let url = URL(string: faviconURL) {
-                        AsyncImage(url: url) { image in
-                            image.resizable().aspectRatio(contentMode: .fit)
-                        } placeholder: {
-                            Color.gray.opacity(0.2)
-                        }
-                        .frame(width: 16, height: 16)
-                        .clipShape(RoundedRectangle(cornerRadius: 3))
-                        .accessibilityHidden(true)
-                    }
-                    if let brand = ad.brandName {
-                        Text(brand)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    // Secondary, not tertiary: the disclosure must meet the
-                    // 4.5:1 text contrast minimum in light and dark mode.
-                    Text("Ad")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+    private var cardTier: GravityCardLayoutTier {
+        GravityCardLayout.tier(for: Double(cardWidth))
+    }
 
-                if let title = ad.title {
-                    Text(title)
-                        .font(.subheadline.weight(.semibold))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+    private var isWideCard: Bool {
+        cardTier == .wide
+    }
 
-                if let text = ad.adText {
-                    Text(text)
+    private var isNarrowCard: Bool {
+        cardTier == .narrow
+    }
+
+    private var accessibilityActivationTrait: AccessibilityTraits {
+        ad.promptAction != nil && onPrompt != nil ? .isButton : .isLink
+    }
+
+    private var brandHeaderRow: some View {
+        HStack(spacing: 6) {
+            if let faviconURL = ad.favicon, let url = URL(string: faviconURL) {
+                AsyncImage(url: url) { image in
+                    image.resizable().aspectRatio(contentMode: .fit)
+                } placeholder: {
+                    Color.gray.opacity(0.2)
+                }
+                .frame(width: 16, height: 16)
+                .clipShape(RoundedRectangle(cornerRadius: 3))
+                .accessibilityHidden(true)
+            }
+            if let brand = ad.brandName {
+                Text(brand)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+            }
+            Spacer()
+            // Secondary, not tertiary: the disclosure must meet the
+            // 4.5:1 text contrast minimum in light and dark mode.
+            Text("Sponsored")
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(Color.primary.opacity(0.06), in: Capsule())
+        }
+    }
+
+    private var copyStack: some View {
+        VStack(alignment: .leading, spacing: isWideCard ? 2 : 4) {
+            if let title = ad.title {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let text = ad.adText {
+                Text(text)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var ctaButton: some View {
+        if let cta = ad.cta {
+            Button {
+                activate()
+            } label: {
+                Text(cta)
+                    .font((isNarrowCard ? Font.subheadline : Font.caption).weight(.semibold))
+                    .lineLimit(1)
+                    .frame(maxWidth: isNarrowCard ? .infinity : nil, minHeight: isNarrowCard ? 44 : 34)
+                    .padding(.horizontal, isNarrowCard ? 14 : 12)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(isNarrowCard ? .regular : .small)
+            .fixedSize(horizontal: !isNarrowCard, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private var feedbackControls: some View {
+        if showFeedback && !feedbackSent {
+            HStack(spacing: FeedbackHitTarget.spacing) {
+                Button {
+                    feedbackSent = true
+                    gravity.sendFeedback(
+                        sessionId: sessionId, ad: ad,
+                        sentiment: .thumbsUp
+                    )
+                } label: {
+                    Image(systemName: "hand.thumbsup")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .modifier(FeedbackHitTarget())
                 }
+                .buttonStyle(.plain)
+                .padding(FeedbackHitTarget.layoutInset)
+                .accessibilityLabel("Like this ad")
+
+                Button {
+                    feedbackSent = true
+                    gravity.sendFeedback(
+                        sessionId: sessionId, ad: ad,
+                        sentiment: .thumbsDown,
+                        reasons: ["not_interested"]
+                    )
+                } label: {
+                    Image(systemName: "hand.thumbsdown")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .modifier(FeedbackHitTarget())
+                }
+                .buttonStyle(.plain)
+                .padding(FeedbackHitTarget.layoutInset)
+                .accessibilityLabel("Not interested in this ad")
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(ad.promptAction != nil && onPrompt != nil ? .isButton : .isLink)
-            .accessibilityAction { activate() }
+        }
+    }
 
-            HStack {
-                if let cta = ad.cta {
-                    Button {
-                        activate()
-                    } label: {
-                        Text(cta)
-                            .font(.caption.weight(.semibold))
+    private var nativeCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if isWideCard {
+                brandHeaderRow
+                    .accessibilityElement(children: .combine)
+                HStack(alignment: .center, spacing: 16) {
+                    copyStack
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(accessibilityActivationTrait)
+                        .accessibilityAction { activate() }
+                    HStack(spacing: 10) {
+                        ctaButton
+                        feedbackControls
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
                 }
+            } else {
+                // VoiceOver reads the brand, disclosure, title and copy as one
+                // element whose activation does what tapping the card does.
+                VStack(alignment: .leading, spacing: 8) {
+                    brandHeaderRow
+                    copyStack
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(accessibilityActivationTrait)
+                .accessibilityAction { activate() }
 
-                Spacer()
-
-                if showFeedback && !feedbackSent {
-                    HStack(spacing: FeedbackHitTarget.spacing) {
-                        Button {
-                            feedbackSent = true
-                            gravity.sendFeedback(
-                                sessionId: sessionId, ad: ad,
-                                sentiment: .thumbsUp
-                            )
-                        } label: {
-                            Image(systemName: "hand.thumbsup")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .modifier(FeedbackHitTarget())
+                if isNarrowCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ctaButton
+                        if showFeedback && !feedbackSent {
+                            HStack {
+                                Spacer()
+                                feedbackControls
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .padding(FeedbackHitTarget.layoutInset)
-                        .accessibilityLabel("Like this ad")
-
-                        Button {
-                            feedbackSent = true
-                            gravity.sendFeedback(
-                                sessionId: sessionId, ad: ad,
-                                sentiment: .thumbsDown,
-                                reasons: ["not_interested"]
-                            )
-                        } label: {
-                            Image(systemName: "hand.thumbsdown")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .modifier(FeedbackHitTarget())
-                        }
-                        .buttonStyle(.plain)
-                        .padding(FeedbackHitTarget.layoutInset)
-                        .accessibilityLabel("Not interested in this ad")
+                    }
+                } else {
+                    HStack {
+                        ctaButton
+                        Spacer()
+                        feedbackControls
                     }
                 }
             }
         }
-        .padding(12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, isWideCard ? 16 : (isNarrowCard ? 13 : 14))
+        .padding(.vertical, isWideCard ? 14 : 12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: isNarrowCard ? 11 : 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: isNarrowCard ? 11 : 12)
+                .stroke(Color.primary.opacity(0.09), lineWidth: 1)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: isNarrowCard ? 11 : 12))
         .onTapGesture {
             activate()
         }
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear {
+                        if proxy.size.width > 0 { cardWidth = proxy.size.width }
+                    }
+                    .onChange(of: proxy.size.width) { newWidth in
+                        if newWidth > 0 { cardWidth = newWidth }
+                    }
+            }
+        )
         .background(NativeImpressionProbe(ad: ad, gravity: gravity).allowsHitTesting(false))
     }
 }

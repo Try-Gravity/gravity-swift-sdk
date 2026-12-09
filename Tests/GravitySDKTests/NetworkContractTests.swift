@@ -116,23 +116,28 @@ final class NetworkContractTests: XCTestCase {
         }
     }
 
-    func testMalformedSuccessfulResponsePreservesHTTPStatus() async {
-        let bodies = [
-            Data(),
-            Data("not json".utf8),
-            Data("{}".utf8),
-        ]
-
-        for body in bodies {
+    func testAdResponseConformance() async throws {
+        struct Fixture: Decodable {
+            let name: String
+            let status: Int
+            let body: String
+            let count: Int?
+        }
+        let url = try XCTUnwrap(Bundle.module.url(
+            forResource: "ad-responses", withExtension: "json", subdirectory: "AdResponseFixtures"
+        ))
+        let fixtures = try JSONDecoder().decode([Fixture].self, from: Data(contentsOf: url))
+        let unsupportedSingleton = Fixture(name: "unsupported singleton", status: 200, body: "{}", count: nil)
+        for fixture in fixtures + [unsupportedSingleton] {
             let (gravity, endpoint) = makeClient { stub in
-                stub.respond(status: 200, body: body)
+                stub.respond(status: fixture.status, body: Data(fixture.body.utf8))
             }
             let result = await fetchAds(using: gravity)
             StubURLProtocol.unregister(endpoint)
 
-            XCTAssertTrue(result.ads.isEmpty)
-            XCTAssertEqual(result.status, 200)
-            XCTAssertTrue(result.error?.localizedCaseInsensitiveContains("decode") == true)
+            XCTAssertEqual(result.ads.count, fixture.count ?? 0, fixture.name)
+            XCTAssertEqual(result.status, fixture.status, fixture.name)
+            XCTAssertEqual(result.error, fixture.count == nil ? "Failed to parse ad response" : nil, fixture.name)
         }
     }
 
