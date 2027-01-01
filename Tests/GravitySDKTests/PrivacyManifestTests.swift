@@ -36,6 +36,8 @@ final class PrivacyManifestTests: XCTestCase {
         XCTAssertTrue(declared.contains("NSPrivacyCollectedDataTypeUserID"))
         XCTAssertTrue(declared.contains("NSPrivacyCollectedDataTypeAdvertisingData"))
         XCTAssertTrue(declared.contains("NSPrivacyCollectedDataTypeOtherUserContent"))
+        XCTAssertTrue(declared.contains("NSPrivacyCollectedDataTypeEmailAddress"))
+        XCTAssertTrue(declared.contains("NSPrivacyCollectedDataTypePhoneNumber"))
         XCTAssertTrue(declared.contains("NSPrivacyCollectedDataTypeCoarseLocation"))
     }
 }
