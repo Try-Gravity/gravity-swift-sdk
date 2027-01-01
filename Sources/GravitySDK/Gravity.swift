@@ -4,6 +4,8 @@ import FoundationNetworking
 #endif
 #if canImport(UIKit) && !os(watchOS)
 import UIKit
+#elseif canImport(AppKit) && os(macOS)
+import AppKit
 #endif
 
 /// Gravity SDK for fetching contextual ads from the Gravity engine.
@@ -174,6 +176,8 @@ public final class Gravity: Sendable {
         usage: ModelUsage? = nil,
         tags: [String: Any]? = nil,
         units: [String]? = nil,
+        placementSelection: PlacementSelectionMode? = nil,
+        maxFilledPlacements: Int? = nil,
         enableFrames: Bool? = nil,
         supportsPromptAction: Bool = false,
         alwaysReturn: Bool = false,
@@ -182,7 +186,7 @@ public final class Gravity: Sendable {
     ) async -> AdResult {
         let start = Date()
         do {
-            let body = buildRequestBody(
+            let components = await buildRequestComponents(
                 messages: messages,
                 sessionId: sessionId,
                 userId: userId,
@@ -197,12 +201,15 @@ public final class Gravity: Sendable {
                 usage: usage,
                 tags: tags,
                 units: units,
+                placementSelection: placementSelection,
+                maxFilledPlacements: maxFilledPlacements,
                 enableFrames: enableFrames,
                 supportsPromptAction: supportsPromptAction,
                 alwaysReturn: alwaysReturn,
                 adLayout: adLayout,
                 testAdFormat: testAdFormat
             )
+            let body = components.body
             guard JSONSerialization.isValidJSONObject(body),
                   let data = try? JSONSerialization.data(withJSONObject: body)
             else {
@@ -229,6 +236,9 @@ public final class Gravity: Sendable {
             request.httpMethod = "POST"
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if components.sendGPCHeader {
+                request.setValue("1", forHTTPHeaderField: "Sec-GPC")
+            }
             request.httpBody = data
 
             let (responseData, response) = try await session.data(for: request)
@@ -243,8 +253,8 @@ public final class Gravity: Sendable {
                 )
             }
 
-            if httpResponse.statusCode == 204 {
-                return AdResult(ads: [], status: 204, elapsedMs: elapsed, error: nil)
+            if httpResponse.statusCode == 204 || (httpResponse.statusCode == 202 && responseData.isEmpty) {
+                return AdResult(ads: [], status: httpResponse.statusCode, elapsedMs: elapsed, error: nil)
             }
 
             guard (200...299).contains(httpResponse.statusCode) else {
@@ -257,7 +267,7 @@ public final class Gravity: Sendable {
             }
 
             do {
-                let ads = try JSONDecoder().decode([AdResponse].self, from: responseData)
+                let ads = try JSONDecoder().decode([AdResponse.Wire].self, from: responseData).map(\.ad)
                 return AdResult(
                     ads: ads,
                     status: httpResponse.statusCode,
@@ -269,7 +279,7 @@ public final class Gravity: Sendable {
                     ads: [],
                     status: httpResponse.statusCode,
                     elapsedMs: elapsed,
-                    error: "Failed to decode ad response: \(error.localizedDescription)"
+                    error: "Failed to parse ad response"
                 )
             }
         } catch {
@@ -328,6 +338,9 @@ public final class Gravity: Sendable {
         #if canImport(UIKit) && !os(watchOS)
         if handleDeeplinkClick(ad, url: url) { return }
         UIApplication.shared.open(url)
+        #elseif canImport(AppKit) && os(macOS)
+        if handleDeeplinkClick(ad, url: url) { return }
+        NSWorkspace.shared.open(url)
         #endif
     }
 
@@ -366,6 +379,8 @@ public final class Gravity: Sendable {
         return await withCheckedContinuation { continuation in
             UIApplication.shared.open(url, options: [:]) { continuation.resume(returning: $0) }
         }
+        #elseif canImport(AppKit) && os(macOS)
+        return NSWorkspace.shared.open(url)
         #else
         return false
         #endif
@@ -375,6 +390,11 @@ public final class Gravity: Sendable {
 
     /// Submit user feedback (thumbs up / thumbs down) on an ad.
     ///
+    /// Automatically forwards consent from CMP storage and ATT status (unless
+    /// disabled or overridden via `consent:`), sets `Sec-GPC: 1` when tracking
+    /// is opted out, and omits `userId` when the resolved consent denies
+    /// personal data processing.
+    ///
     /// Fire-and-forget — errors are silently ignored.
     public func sendFeedback(
         sessionId: String,
@@ -382,39 +402,77 @@ public final class Gravity: Sendable {
         sentiment: Sentiment,
         reasons: [String]? = nil,
         comment: String? = nil,
-        userId: String? = nil
+        userId: String? = nil,
+        consent: ConsentSignal? = nil
     ) {
         Task {
-            do {
-                var body: [String: Any] = [
-                    "sessionId": sessionId,
-                    "impUrl": ad.impUrl ?? "",
-                    "sentiment": sentiment.rawValue,
-                ]
-                if let reasons { body["reasons"] = reasons }
-                if let comment { body["comment"] = comment }
-                if let userId { body["userId"] = userId }
-                if let p = ad.placement { body["placement"] = p }
-                if let pid = ad.placementId { body["placementId"] = pid }
-
-                guard JSONSerialization.isValidJSONObject(body),
-                      let data = try? JSONSerialization.data(withJSONObject: body),
-                      let url = URL(string: feedbackUrl)
-                else {
-                    return
-                }
-
-                var request = URLRequest(url: url)
-                request.httpMethod = "POST"
-                request.setValue(apiKey, forHTTPHeaderField: "X-API-Key")
-                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                request.httpBody = data
-
-                _ = try await session.data(for: request)
-            } catch {
-                // fire-and-forget
+            guard let request = buildFeedbackRequest(
+                sessionId: sessionId,
+                ad: ad,
+                sentiment: sentiment,
+                reasons: reasons,
+                comment: comment,
+                userId: userId,
+                consent: consent
+            ) else {
+                return
             }
+            _ = try? await session.data(for: request)
         }
+    }
+
+    func buildFeedbackRequest(
+        sessionId: String,
+        ad: AdResponse,
+        sentiment: Sentiment,
+        reasons: [String]? = nil,
+        comment: String? = nil,
+        userId: String? = nil,
+        consent: ConsentSignal? = nil
+    ) -> URLRequest? {
+        let signal = resolveConsent(consent)
+        let usPrivacy = signal?.usPrivacy?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let optOutPersonalData = signal?.gpc == true
+            || (!usPrivacy.isEmpty && !Self.isUsPrivacyNoSaleOptOut(usPrivacy))
+            || (signal?.gdprApplies == true && !Self.isNonBlank(signal?.tcfString))
+        var body: [String: Any] = [
+            "sessionId": sessionId,
+            "impUrl": ad.impUrl ?? "",
+            "sentiment": sentiment.rawValue,
+        ]
+        if let reasons { body["reasons"] = reasons }
+        if let comment { body["comment"] = comment }
+        if let userId, !optOutPersonalData { body["userId"] = userId }
+        if let p = ad.placement { body["placement"] = p }
+        if let pid = ad.placementId { body["placementId"] = pid }
+        if let signal {
+            let dict = signal.toDict()
+            if !dict.isEmpty { body["consent"] = dict }
+        }
+
+        guard JSONSerialization.isValidJSONObject(body),
+              let data = try? JSONSerialization.data(withJSONObject: body),
+              let url = URL(string: feedbackUrl)
+        else {
+            return nil
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue(apiKey, forHTTPHeaderField: "X-API-Key")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if signal?.gpc == true {
+            request.setValue("1", forHTTPHeaderField: "Sec-GPC")
+        }
+        request.httpBody = data
+        return request
+    }
+
+    /// Return the ad matching `placementId`, or `nil` when the engine left
+    /// that slot unfilled (for example under `placementSelection: .auto`).
+    public static func ad(forPlacement placementId: String, in ads: [AdResponse]) -> AdResponse? {
+        guard !placementId.isEmpty else { return nil }
+        return ads.first { $0.placementId == placementId }
     }
 
     public enum Sentiment: String, Sendable {
@@ -443,6 +501,23 @@ public final class Gravity: Sendable {
         return String(message.prefix(512))
     }
 
+    static var privacyManifestURL: URL? {
+        Bundle.module.url(forResource: "PrivacyInfo", withExtension: "xcprivacy")
+    }
+
+    private func resolveConsent(_ consent: ConsentSignal?) -> ConsentSignal? {
+        // Consent: an explicit signal wins; otherwise (unless the publisher
+        // opted out with `readCMPConsent: false`) auto-read the standard IAB
+        // CMP keys the app's consent banner writes to UserDefaults.
+        // Neither present → field omitted, request unchanged.
+        // App Tracking Transparency: unless the user explicitly authorized
+        // tracking, assert the opt-out (never unsets one already present).
+        ConsentSignal.merging(
+            consent ?? (readCMPConsent ? ConsentSignal.fromCMP() : nil),
+            attOptsOut: honorATT ? ConsentSignal.attOptsOut() : nil
+        )
+    }
+
     func buildRequestBody(
         messages: [Message],
         sessionId: String,
@@ -458,12 +533,62 @@ public final class Gravity: Sendable {
         usage: ModelUsage? = nil,
         tags: [String: Any]? = nil,
         units: [String]? = nil,
+        placementSelection: PlacementSelectionMode? = nil,
+        maxFilledPlacements: Int? = nil,
         enableFrames: Bool? = nil,
         supportsPromptAction: Bool = false,
         alwaysReturn: Bool = false,
         adLayout: String? = nil,
         testAdFormat: String? = nil
-    ) -> [String: Any] {
+    ) async -> [String: Any] {
+        await buildRequestComponents(
+            messages: messages,
+            sessionId: sessionId,
+            userId: userId,
+            placements: placements,
+            userIP: userIP,
+            hashedIdentity: hashedIdentity,
+            extraUserFields: extraUserFields,
+            extraDeviceFields: extraDeviceFields,
+            production: production,
+            relevancy: relevancy,
+            consent: consent,
+            usage: usage,
+            tags: tags,
+            units: units,
+            placementSelection: placementSelection,
+            maxFilledPlacements: maxFilledPlacements,
+            enableFrames: enableFrames,
+            supportsPromptAction: supportsPromptAction,
+            alwaysReturn: alwaysReturn,
+            adLayout: adLayout,
+            testAdFormat: testAdFormat
+        ).body
+    }
+
+    func buildRequestComponents(
+        messages: [Message],
+        sessionId: String,
+        userId: String,
+        placements: [Placement],
+        userIP: String?,
+        hashedIdentity: HashedIdentity?,
+        extraUserFields: [String: String]?,
+        extraDeviceFields: [String: Any]?,
+        production: Bool?,
+        relevancy: Double?,
+        consent: ConsentSignal? = nil,
+        usage: ModelUsage? = nil,
+        tags: [String: Any]? = nil,
+        units: [String]? = nil,
+        placementSelection: PlacementSelectionMode? = nil,
+        maxFilledPlacements: Int? = nil,
+        enableFrames: Bool? = nil,
+        supportsPromptAction: Bool = false,
+        alwaysReturn: Bool = false,
+        adLayout: String? = nil,
+        testAdFormat: String? = nil
+    ) async -> (body: [String: Any], sendGPCHeader: Bool) {
         // Last 2 valid conversational messages
         let validMessages = messages
             .compactMap { $0.toDict() }
@@ -480,23 +605,57 @@ public final class Gravity: Sendable {
         }
         if let tags { user["tags"] = tags }
 
-        var device = DeviceContext.collect().toDict()
+        let signal = resolveConsent(consent)
+        let (deviceContext, defaultSlot, defaultText) = await MainActor.run {
+            (
+                DeviceContext.collect(),
+                DeviceContext.defaultSlot(),
+                DeviceContext.defaultTextMetrics()
+            )
+        }
+        let usPrivacy = signal?.usPrivacy?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let limitTracking = signal?.gpc == true
+            || (!usPrivacy.isEmpty && !Self.isUsPrivacyNoSaleOptOut(usPrivacy))
+            || Self.isNonBlank(signal?.gpp)
+            || Self.isNonBlank(signal?.tcfString)
+            || signal?.gdprApplies == true
+            || deviceContext.advertising.lmt == 1
+        // Send Sec-GPC: 1 whenever GPC is asserted (explicit consent.gpc or
+        // ATT fail-closed via honorATT) or the caller explicitly declared lmt=1.
+        // Do not emit Sec-GPC solely because TCF/GPP/US Privacy strings are
+        // present, because Sec-GPC overrides valid EU TCF consent on the server.
+        let sendGPCHeader = signal?.gpc == true
+            || Self.isLimitedTrackingValue(extraDeviceFields?["lmt"])
+        var device = deviceContext.toDict()
         if let ip = userIP { device["ip"] = ip }
         if let extra = extraDeviceFields {
             for (k, v) in extra { device[k] = v }
         }
-
+        if limitTracking || Self.isLimitedTrackingValue(device["lmt"]) {
+            device.removeValue(forKey: "ifa")
+            device["lmt"] = 1
+        }
         var body: [String: Any] = [
             "sdk": ["name": "gravity-ios", "version": ViewabilityBeacon.sdkVersion],
             "messages": Array(validMessages),
             "sessionId": sessionId,
-            "placements": placements.map { $0.toDict(supportsPromptAction: supportsPromptAction) },
+            "placements": placements.map {
+                $0.toDict(
+                    supportsPromptAction: supportsPromptAction,
+                    defaultSlot: defaultSlot,
+                    defaultText: defaultText
+                )
+            },
             "user": user,
             "device": device,
             "relevancy": relevancy ?? self.relevancy,
             "testAd": !(production ?? self.production),
         ]
         if let units { body["units"] = units }
+        if let placementSelection { body["placementSelection"] = placementSelection.rawValue }
+        if let maxFilledPlacements, maxFilledPlacements >= 1 {
+            body["maxFilledPlacements"] = maxFilledPlacements
+        }
         if !(production ?? self.production) {
             if alwaysReturn { body["alwaysReturn"] = true }
             if let adLayout, ["image_left", "image_right", "image_top"].contains(adLayout) {
@@ -520,16 +679,6 @@ public final class Gravity: Sendable {
         if let topics = excludedTopics {
             body["excludedTopics"] = topics
         }
-        // Consent: an explicit signal wins; otherwise (unless the publisher
-        // opted out with `readCMPConsent: false`) auto-read the standard IAB
-        // CMP keys the app's consent banner writes to UserDefaults.
-        // Neither present → field omitted, request unchanged.
-        // App Tracking Transparency: unless the user explicitly authorized
-        // tracking, assert the opt-out (never unsets one already present).
-        let signal = ConsentSignal.merging(
-            consent ?? (readCMPConsent ? ConsentSignal.fromCMP() : nil),
-            attOptsOut: honorATT ? ConsentSignal.attOptsOut() : nil
-        )
         if let signal {
             let dict = signal.toDict()
             if !dict.isEmpty { body["consent"] = dict }
@@ -538,7 +687,43 @@ public final class Gravity: Sendable {
             let dict = usage.toDict()
             if !dict.isEmpty { body["usage"] = dict }
         }
-        return body
+        return (body: body, sendGPCHeader: sendGPCHeader)
+    }
+
+    private static func isUsPrivacyNoSaleOptOut(_ value: String) -> Bool {
+        let bytes = Array(value.utf8)
+        guard bytes.count == 4 else { return false }
+        let isDigit = bytes[0] >= UInt8(ascii: "0") && bytes[0] <= UInt8(ascii: "9")
+        let isYN: (UInt8) -> Bool = { b in
+            b == UInt8(ascii: "Y") || b == UInt8(ascii: "y")
+                || b == UInt8(ascii: "N") || b == UInt8(ascii: "n")
+                || b == UInt8(ascii: "-")
+        }
+        let isNoOptOut = bytes[2] == UInt8(ascii: "N") || bytes[2] == UInt8(ascii: "n")
+            || bytes[2] == UInt8(ascii: "-")
+        return isDigit && isYN(bytes[1]) && isNoOptOut && isYN(bytes[3])
+    }
+
+    private static func isNonBlank(_ value: String?) -> Bool {
+        guard let value else { return false }
+        return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private static func isLimitedTrackingValue(_ value: Any?) -> Bool {
+        guard let value else { return false }
+        if type(of: value) == Bool.self {
+            return (value as? Bool) == true
+        }
+        if let intVal = value as? Int {
+            return intVal == 1
+        }
+        if let number = value as? NSNumber {
+            return number.intValue == 1
+        }
+        if let string = value as? String {
+            return string.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+        }
+        return false
     }
 }
 

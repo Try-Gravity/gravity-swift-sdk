@@ -1,6 +1,6 @@
 # gravity-ios
 
-Swift SDK for requesting ads from the [Gravity](https://trygravity.ai) API. Transport supports iOS 15+, macOS 12+, tvOS 15+, and watchOS 8+. Frame/PSP-1 SwiftUI/UIKit rendering is available on iOS 15+ only; tvOS retains its basic native card.
+Swift SDK for requesting ads from the [Gravity](https://trygravity.ai) API. Transport supports iOS 15+, macOS 12+, tvOS 15+, and watchOS 8+. Frame/PSP-1 SwiftUI/UIKit rendering is available on iOS 15+ only; tvOS retains its basic native card. `GravityInlineAd` renders plain inline text ads with automatic impression and viewability tracking on iOS 15+, tvOS 15+, and macOS 12+.
 
 The canonical source is this monorepo package. `VERSION` is the SDK version; the public Swift repository is the release mirror.
 
@@ -33,7 +33,7 @@ Or in `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/Try-Gravity/gravity-swift-sdk", from: "1.0.0"),
+    .package(url: "https://github.com/Try-Gravity/gravity-swift-sdk", from: "1.4.6"),
 ]
 ```
 
@@ -183,18 +183,31 @@ Gravity(
 
 `getAds()` never throws. Failures before an HTTP response return status `0`; HTTP responses preserve their status code.
 
+### Inline text ads
+
+Use `GravityInlineAd` (iOS 15+, tvOS 15+, macOS 12+) or `GravityInlineAdFormat` (`split`, `markdown`, `attributedString`) for plain inline text ads without a card or border.
+
+```swift
+GravityInlineAd(ad: ad, gravity: gravity)
+
+// Override whether only the brand name (.brand, default) or the full ad sentence (.full) is linked.
+// Precedence: explicit linkMode > server ad.inlineLinkMode > .brand
+GravityInlineAd(ad: ad, gravity: gravity, linkMode: .full)
+let markdown = GravityInlineAdFormat.markdown(ad, linkMode: .full)
+```
+
 ### Privacy / consent
+
+The package bundles an Apple `PrivacyInfo.xcprivacy` manifest declaring its Required Reason API usage (`NSPrivacyAccessedAPICategoryUserDefaults` reason `CA92.1` for IAB CMP keys and `NSPrivacyAccessedAPICategorySystemBootTime` reason `35F9.1` for frame click timing) and collected data types.
 
 If your app uses an IAB-registered CMP (OneTrust, Sourcepoint, Usercentrics, …),
 the SDK automatically forwards the user's recorded decision — the standard
 `IABTCF_TCString`, `IABTCF_gdprApplies`, `IABUSPrivacy_String`,
-`IABGPP_HDR_GppString`, and `IABGPP_GppSID` UserDefaults keys — with each ad request so Gravity's serving can take it into account as
-consent enforcement rolls out server-side. No CMP keys present → no
-consent data is sent. To disable the automatic read, initialize with
+`IABGPP_HDR_GppString`, and `IABGPP_GppSID` UserDefaults keys — with both `getAds()` and `sendFeedback()`. With `honorATT: true` (default), any non-authorized ATT status asserts `consent.gpc = true`, sends the `Sec-GPC: 1` HTTP header, strips `device.ifa`, and requests contextual-only ads. To disable automatic CMP reads, initialize with
 `readCMPConsent: false`; you can still pass an explicit `consent:` signal to
-`getAds()`, for example
-`ConsentSignal(gpc: true, gpp: gppString, gppSid: [7])`. An explicit signal
-replaces the CMP values.
+`getAds()` or `sendFeedback()`, for example
+`ConsentSignal(gpc: true, gpp: gppString, gppSid: [7], zdr: true)`. An explicit signal
+replaces the CMP values. `zdr: true` requests zero data retention (honored for allowlisted publishers).
 
 ## Development
 

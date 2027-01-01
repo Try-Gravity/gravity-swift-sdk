@@ -4,8 +4,8 @@ import XCTest
 
 final class DeviceContextTests: XCTestCase {
     #if targetEnvironment(macCatalyst) || os(macOS)
-    func testMacReportsDesktopAndMacOSUserAgent() {
-        let device = DeviceContext.collect()
+    func testMacReportsDesktopAndMacOSUserAgent() async {
+        let device = await DeviceContext.collect()
 
         XCTAssertEqual(device.deviceType, "desktop")
         XCTAssertEqual(device.os, "macos")
@@ -13,8 +13,8 @@ final class DeviceContextTests: XCTestCase {
         XCTAssertEqual(device.toDict()["device_type"] as? String, "desktop")
     }
     #endif
-    func testDeclaresDeviceCategories() {
-        let device = DeviceContext.collect().toDict()
+    func testDeclaresDeviceCategories() async {
+        let device = await DeviceContext.collect().toDict()
         #if targetEnvironment(macCatalyst) || os(macOS)
         XCTAssertEqual(device["os"] as? String, "macos")
         XCTAssertEqual(device["device_type"] as? String, "desktop")
@@ -25,8 +25,8 @@ final class DeviceContextTests: XCTestCase {
         XCTAssertTrue((device["ua"] as? String ?? "").hasSuffix("GravitySDK/\(ViewabilityBeacon.sdkVersion)"))
     }
 
-    func testDeviceDictCarriesHostBundleIdentifierWhenPresent() {
-        let device = DeviceContext.collect()
+    func testDeviceDictCarriesHostBundleIdentifierWhenPresent() async {
+        let device = await DeviceContext.collect()
         XCTAssertEqual(device.bundle, Bundle.main.bundleIdentifier)
         XCTAssertEqual(device.toDict()["bundle"] as? String, Bundle.main.bundleIdentifier)
     }
@@ -53,20 +53,20 @@ final class DeviceContextTests: XCTestCase {
         }
     }
 
-    func testDeviceDictCarriesInjectedAdvertisingIdentity() {
-        let authorized = DeviceContext.collect {
+    func testDeviceDictCarriesInjectedAdvertisingIdentity() async {
+        let authorized = await DeviceContext.collect {
             AdvertisingIdentity(ifa: "6D92078A-8246-4BA4-AE5B-76104861E7DC", lmt: 0, atts: 3)
         }.toDict()
         XCTAssertEqual(authorized["ifa"] as? String, "6D92078A-8246-4BA4-AE5B-76104861E7DC")
         XCTAssertEqual(authorized["lmt"] as? Int, 0)
         XCTAssertEqual(authorized["atts"] as? Int, 3)
 
-        let denied = DeviceContext.collect { AdvertisingIdentity(lmt: 1, atts: 2) }.toDict()
+        let denied = await DeviceContext.collect { AdvertisingIdentity(lmt: 1, atts: 2) }.toDict()
         XCTAssertNil(denied["ifa"])
         XCTAssertEqual(denied["lmt"] as? Int, 1)
         XCTAssertEqual(denied["atts"] as? Int, 2)
 
-        let unavailable = DeviceContext.collect { AdvertisingIdentity() }.toDict()
+        let unavailable = await DeviceContext.collect { AdvertisingIdentity() }.toDict()
         for key in ["ifa", "lmt", "atts"] { XCTAssertNil(unavailable[key]) }
     }
 

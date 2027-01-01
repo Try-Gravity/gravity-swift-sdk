@@ -33,14 +33,18 @@ let package = Package(
             dependencies: linuxOnly(
                 [.product(name: "Crypto", package: "swift-crypto")]
             ),
-            path: "Sources/GravitySDK"
+            path: "Sources/GravitySDK",
+            resources: [
+                .copy("PrivacyInfo.xcprivacy")
+            ]
         ),
         .testTarget(
             name: "GravitySDKTests",
             dependencies: ["GravitySDK"],
             path: "Tests/GravitySDKTests",
             resources: [
-                .copy("SpecFixtures")
+                .copy("SpecFixtures"),
+                .copy("AdResponseFixtures")
             ]
         ),
     ]

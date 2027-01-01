@@ -3,8 +3,8 @@ import XCTest
 @testable import GravitySDK
 
 final class ModelUsageTests: XCTestCase {
-    private func body(usage: ModelUsage?) -> [String: Any] {
-        Gravity(apiKey: "k", readCMPConsent: false, honorATT: false).buildRequestBody(
+    private func body(usage: ModelUsage?) async -> [String: Any] {
+        await Gravity(apiKey: "k", readCMPConsent: false, honorATT: false).buildRequestBody(
             messages: [Message(role: "user", content: "hi")],
             sessionId: "s", userId: "u", placements: [.belowResponse()],
             userIP: nil, hashedIdentity: nil, extraUserFields: nil,
@@ -13,8 +13,8 @@ final class ModelUsageTests: XCTestCase {
         )
     }
 
-    func testUsageSentWhenGiven() {
-        let usage = body(usage: ModelUsage(
+    func testUsageSentWhenGiven() async {
+        let usage = await body(usage: ModelUsage(
             model: "gpt-4.1-mini", inputTokens: 1830, outputTokens: 412, cost: 0.0012
         ))["usage"] as? [String: Any]
         XCTAssertEqual(usage?["model"] as? String, "gpt-4.1-mini")
@@ -23,13 +23,15 @@ final class ModelUsageTests: XCTestCase {
         XCTAssertEqual(usage?["cost"] as? Double, 0.0012)
     }
 
-    func testUsageOmittedWhenAbsentOrEmpty() {
-        XCTAssertNil(body(usage: nil)["usage"])
-        XCTAssertNil(body(usage: ModelUsage())["usage"])
+    func testUsageOmittedWhenAbsentOrEmpty() async {
+        let nilUsage = await body(usage: nil)
+        let emptyUsage = await body(usage: ModelUsage())
+        XCTAssertNil(nilUsage["usage"])
+        XCTAssertNil(emptyUsage["usage"])
     }
 
-    func testCachedInputTokensAreForwardedWithFreeReportedCost() {
-        let usage = body(usage: ModelUsage(
+    func testCachedInputTokensAreForwardedWithFreeReportedCost() async {
+        let usage = await body(usage: ModelUsage(
             model: "m", inputTokens: 100, cost: 0, cachedInputTokens: 80
         ))["usage"] as? [String: Any]
         XCTAssertEqual(usage?["inputTokens"] as? Int, 100)
@@ -38,8 +40,8 @@ final class ModelUsageTests: XCTestCase {
     }
 
     /// A NaN or infinite cost would make the whole body unserializable.
-    func testUserIPSentOnlyAsDeviceIP() {
-        let request = Gravity(apiKey: "k", readCMPConsent: false, honorATT: false).buildRequestBody(
+    func testUserIPSentOnlyAsDeviceIP() async {
+        let request = await Gravity(apiKey: "k", readCMPConsent: false, honorATT: false).buildRequestBody(
             messages: [Message(role: "user", content: "hi")],
             sessionId: "s", userId: "u", placements: [.belowResponse()],
             userIP: "203.0.113.7", hashedIdentity: HashedIdentity(emailHash: "abc", hashedPhone: nil),
@@ -53,9 +55,9 @@ final class ModelUsageTests: XCTestCase {
         XCTAssertNil(user?["email_hash"])
     }
 
-    func testNonFiniteCostDroppedAndBodyStaysSerializable() {
+    func testNonFiniteCostDroppedAndBodyStaysSerializable() async {
         for cost in [Double.nan, .infinity] {
-            let request = body(usage: ModelUsage(model: "gpt-4o", cost: cost))
+            let request = await body(usage: ModelUsage(model: "gpt-4o", cost: cost))
             XCTAssertNil((request["usage"] as? [String: Any])?["cost"])
             XCTAssertTrue(JSONSerialization.isValidJSONObject(request))
         }
