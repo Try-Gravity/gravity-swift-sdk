@@ -18,6 +18,7 @@ public struct AdResponse: Codable, Sendable, Identifiable {
     /// `true` when the buyer sent an app deeplink for this click. The SDK
     /// then records the click and opens the app, falling back to the website.
     public let hasDeeplink: Bool?
+    public let inlineLinkMode: String?
     public let impUrl: String?
     public let placement: String?
     public let placementId: String?
@@ -47,7 +48,7 @@ public struct AdResponse: Codable, Sendable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case adText, title, brandName, cta, url, favicon, brandImage, render, action
-        case clickUrl, hasDeeplink, impUrl, placement
+        case clickUrl, hasDeeplink, inlineLinkMode, impUrl, placement
         case placementId = "placement_id"
         case campaignId
         case variant
@@ -61,18 +62,38 @@ public struct AdResponse: Codable, Sendable, Identifiable {
     }
 
     public init(from decoder: Decoder) throws {
+        try self.init(from: decoder, validatingWireTypes: false)
+    }
+
+    struct Wire: Decodable {
+        let ad: AdResponse
+
+        init(from decoder: Decoder) throws {
+            ad = try AdResponse(from: decoder, validatingWireTypes: true)
+        }
+    }
+
+    private init(from decoder: Decoder, validatingWireTypes: Bool) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        func decodeMetadata<T: Decodable>(_ type: T.Type, forKey key: CodingKeys) throws -> T? {
+            if validatingWireTypes {
+                return try c.decodeIfPresent(type, forKey: key)
+            }
+            return try? c.decodeIfPresent(type, forKey: key)
+        }
+
         adText = try c.decodeIfPresent(String.self, forKey: .adText)
         title = try c.decodeIfPresent(String.self, forKey: .title)
         brandName = try c.decodeIfPresent(String.self, forKey: .brandName)
         cta = try c.decodeIfPresent(String.self, forKey: .cta)
         url = try c.decodeIfPresent(String.self, forKey: .url)
         favicon = try c.decodeIfPresent(String.self, forKey: .favicon)
-        brandImage = try? c.decodeIfPresent(String.self, forKey: .brandImage)
-        render = try? c.decodeIfPresent([String: AnyCodable].self, forKey: .render)
-        action = try? c.decodeIfPresent([String: AnyCodable].self, forKey: .action)
+        brandImage = try decodeMetadata(String.self, forKey: .brandImage)
+        render = try decodeMetadata([String: AnyCodable].self, forKey: .render)
+        action = try decodeMetadata([String: AnyCodable].self, forKey: .action)
         clickUrl = try c.decodeIfPresent(String.self, forKey: .clickUrl)
-        hasDeeplink = try? c.decodeIfPresent(Bool.self, forKey: .hasDeeplink)
+        hasDeeplink = try decodeMetadata(Bool.self, forKey: .hasDeeplink)
+        inlineLinkMode = try decodeMetadata(String.self, forKey: .inlineLinkMode)
         impUrl = try c.decodeIfPresent(String.self, forKey: .impUrl)
         placement = try c.decodeIfPresent(String.self, forKey: .placement)
         placementId = try c.decodeIfPresent(String.self, forKey: .placementId)
@@ -86,7 +107,7 @@ public struct AdResponse: Codable, Sendable, Identifiable {
         leadForm = try c.decodeIfPresent(LeadFormConfig.self, forKey: .leadForm)
         if let spec = try? c.decode([String: AnyCodable].self, forKey: .rendererSpec) {
             rendererSpec = spec
-        } else if let spec = try? c.decode(String.self, forKey: .rendererSpec),
+        } else if let spec = try decodeMetadata(String.self, forKey: .rendererSpec),
                   let data = spec.data(using: .utf8) {
             rendererSpec = try? JSONDecoder().decode([String: AnyCodable].self, from: data)
         } else {
@@ -108,6 +129,7 @@ public struct AdResponse: Codable, Sendable, Identifiable {
         try c.encodeIfPresent(action, forKey: .action)
         try c.encodeIfPresent(clickUrl, forKey: .clickUrl)
         try c.encodeIfPresent(hasDeeplink, forKey: .hasDeeplink)
+        try c.encodeIfPresent(inlineLinkMode, forKey: .inlineLinkMode)
         try c.encodeIfPresent(impUrl, forKey: .impUrl)
         try c.encodeIfPresent(placement, forKey: .placement)
         try c.encodeIfPresent(placementId, forKey: .placementId)

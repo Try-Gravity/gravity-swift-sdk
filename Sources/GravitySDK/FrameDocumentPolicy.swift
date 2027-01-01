@@ -28,20 +28,35 @@ struct FrameDocumentPolicy {
     }
 
     mutating func receiveResponse(from url: URL, status: Int) -> Bool {
+        let isInitial = matchesInitialResponse(url)
         guard started, !documentReceived,
-              (url == initialURL && immutablePath == nil) ||
+              (isInitial && immutablePath == nil) ||
                 (validImmutableDestination(url) && (immutablePath == nil || immutablePath == url.path)) else { return false }
         if (300..<400).contains(status) { return true }
         guard (200..<300).contains(status) else { return false }
-        if url != initialURL { immutablePath = url.path }
+        if !isInitial { immutablePath = url.path }
         documentReceived = true
         return true
     }
 
+    private func matchesInitialResponse(_ url: URL) -> Bool {
+        if url == initialURL { return true }
+        guard var urlParts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              var initialParts = URLComponents(url: initialURL, resolvingAgainstBaseURL: false),
+              urlParts.percentEncodedFragment == nil || urlParts.percentEncodedFragment == initialParts.percentEncodedFragment else {
+            return false
+        }
+        urlParts.fragment = nil
+        initialParts.fragment = nil
+        return urlParts == initialParts
+    }
+
     private func validImmutableDestination(_ url: URL) -> Bool {
+        let initialParts = URLComponents(url: initialURL, resolvingAgainstBaseURL: false)
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              parts.user == nil, parts.password == nil, parts.fragment == nil,
-              parts.percentEncodedQuery == URLComponents(url: initialURL, resolvingAgainstBaseURL: false)?.percentEncodedQuery,
+              parts.user == nil, parts.password == nil,
+              parts.percentEncodedFragment == nil || parts.percentEncodedFragment == initialParts?.percentEncodedFragment,
+              parts.percentEncodedQuery == initialParts?.percentEncodedQuery,
               parts.percentEncodedPath == url.path,
               url.path.range(of: "^/designer-units/(prod|test)/[0-9a-f]{64}\\.html$", options: .regularExpression) != nil else { return false }
         if url.scheme == "https", ["code.trygravity.ai", "code.trygravity.com"].contains(url.host ?? ""),
