@@ -3,7 +3,15 @@ import Foundation
 import SwiftUI
 #endif
 
-/// Segments of an inline text ad with the brand name hyperlinked (no card/box).
+/// Controls which part of an inline text ad is hyperlinked.
+public enum InlineLinkMode: String, Equatable, Hashable, Sendable, Codable {
+    /// Hyperlink only the brand name (default).
+    case brand
+    /// Hyperlink the full ad sentence (excluding the trailing disclosure label).
+    case full
+}
+
+/// Segments of an inline text ad (no card/box).
 public struct InlineAdParts: Equatable, Sendable {
     public let before: String
     public let linkText: String
@@ -22,11 +30,15 @@ public struct InlineAdParts: Equatable, Sendable {
 
 /// Pure helpers for formatting inline text ads across Apple platforms.
 public enum GravityInlineAdFormat {
-    /// Split an ad into inline text segments so only the brand name is hyperlinked.
+    /// Split an ad into inline text segments so either the brand name (default)
+    /// or the full ad sentence is hyperlinked.
+    ///
+    /// Precedence: explicit `linkMode` > `ad.inlineLinkMode` > `.brand`.
     public static func split(
         _ ad: AdResponse?,
         showLabel: Bool = true,
-        labelText: String = "Sponsored"
+        labelText: String = "Sponsored",
+        linkMode: InlineLinkMode? = nil
     ) -> InlineAdParts? {
         guard let ad else { return nil }
         let text = (ad.adText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -35,8 +47,13 @@ public enum GravityInlineAdFormat {
         let url = safeHttpURL(ad.clickUrl ?? ad.url)
         let trimmedLabel = labelText.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = showLabel ? (trimmedLabel.isEmpty ? "Sponsored" : trimmedLabel) : nil
-        let brand = (ad.brandName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let mode = resolveLinkMode(override: linkMode, server: ad.inlineLinkMode)
 
+        if mode == .full {
+            return InlineAdParts(before: "", linkText: text, after: "", url: url, label: label)
+        }
+
+        let brand = (ad.brandName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !brand.isEmpty {
             if let range = brandMatchRange(brand: brand, in: text) {
                 return InlineAdParts(
@@ -59,48 +76,50 @@ public enum GravityInlineAdFormat {
         return InlineAdParts(before: "", linkText: text, after: "", url: url, label: label)
     }
 
-    /// Format an ad as a single inline Markdown sentence with `[Brand](clickUrl)`.
+    /// Format an ad as a single inline Markdown sentence with `[Brand](clickUrl)`
+    /// or `[Full sentence](clickUrl)`.
     public static func markdown(
         _ ad: AdResponse?,
         showLabel: Bool = true,
-        labelText: String = "Sponsored"
+        labelText: String = "Sponsored",
+        linkMode: InlineLinkMode? = nil
     ) -> String {
-        guard let parts = split(ad, showLabel: showLabel, labelText: labelText) else {
+        guard let parts = split(ad, showLabel: showLabel, labelText: labelText, linkMode: linkMode) else {
             return ""
         }
+        let escapedBefore = escapeMarkdownText(parts.before)
+        let escapedLink = escapeMarkdownText(parts.linkText)
+        let escapedAfter = escapeMarkdownText(parts.after)
         let linked: String
         if let url = parts.url {
-            let escapedText = parts.linkText
-                .replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "[", with: "\\[")
-                .replacingOccurrences(of: "]", with: "\\]")
             let escapedURL = url.absoluteString
                 .replacingOccurrences(of: "(", with: "%28")
                 .replacingOccurrences(of: ")", with: "%29")
-            linked = "[\(escapedText)](\(escapedURL))"
+            linked = "[\(escapedLink)](\(escapedURL))"
         } else {
-            linked = parts.linkText
+            linked = escapedLink
         }
-        let body = "\(parts.before)\(linked)\(parts.after)"
+        let body = "\(escapedBefore)\(linked)\(escapedAfter)"
         guard let label = parts.label else { return body }
-        return "\(body) *(\(label))*"
+        return "\(body) *(\(escapeMarkdownLabel(label)))*"
     }
 
-    /// Build an `AttributedString` with the brand name hyperlinked for inline SwiftUI `Text`.
+    /// Build an `AttributedString` with the brand name or full sentence hyperlinked for inline SwiftUI `Text`.
     @available(iOS 15, macOS 12, tvOS 15, watchOS 8, *)
     public static func attributedString(
         for ad: AdResponse?,
         prefix: String? = nil,
         separator: String = " ",
         showLabel: Bool = true,
-        labelText: String = "Sponsored"
+        labelText: String = "Sponsored",
+        linkMode: InlineLinkMode? = nil
     ) -> AttributedString {
         var result = AttributedString()
         let hasPrefix = prefix.map { !$0.isEmpty } ?? false
         if let prefix, !prefix.isEmpty {
             result.append(AttributedString(prefix))
         }
-        guard let parts = split(ad, showLabel: showLabel, labelText: labelText) else {
+        guard let parts = split(ad, showLabel: showLabel, labelText: labelText, linkMode: linkMode) else {
             return result
         }
         if hasPrefix {
@@ -126,6 +145,30 @@ public enum GravityInlineAdFormat {
         return result
     }
 
+    private static func resolveLinkMode(override: InlineLinkMode?, server: String?) -> InlineLinkMode {
+        if let override { return override }
+        if let raw = server?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           let parsed = InlineLinkMode(rawValue: raw) {
+            return parsed
+        }
+        return .brand
+    }
+
+    private static func escapeMarkdownText(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "`", with: "\\`")
+            .replacingOccurrences(of: "[", with: "\\[")
+            .replacingOccurrences(of: "]", with: "\\]")
+            .replacingOccurrences(of: "<", with: "\\<")
+    }
+
+    private static func escapeMarkdownLabel(_ text: String) -> String {
+        escapeMarkdownText(text)
+            .replacingOccurrences(of: "*", with: "\\*")
+            .replacingOccurrences(of: "_", with: "\\_")
+    }
+
     private static func safeHttpURL(_ raw: String?) -> URL? {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -139,26 +182,36 @@ public enum GravityInlineAdFormat {
         return url
     }
 
+    private static func isWordCharacter(_ character: Character) -> Bool {
+        character.isLetter || character.isNumber || character == "_"
+    }
+
     private static func brandMatchRange(brand: String, in text: String) -> Range<String.Index>? {
-        let escaped = NSRegularExpression.escapedPattern(for: brand)
-        if let regex = try? NSRegularExpression(pattern: "\\b\(escaped)\\b", options: .caseInsensitive),
-           let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-           let range = Range(match.range, in: text) {
-            return range
+        var searchStart = text.startIndex
+        while searchStart < text.endIndex,
+              let range = text.range(of: brand, options: .caseInsensitive, range: searchStart..<text.endIndex) {
+            let prevIsWord = range.lowerBound > text.startIndex
+                && isWordCharacter(text[text.index(before: range.lowerBound)])
+            let nextIsWord = range.upperBound < text.endIndex
+                && isWordCharacter(text[range.upperBound])
+            if !prevIsWord && !nextIsWord {
+                return range
+            }
+            searchStart = text.index(after: range.lowerBound)
         }
-        return text.range(of: brand, options: .caseInsensitive)
+        return nil
     }
 }
 
-#if canImport(SwiftUI) && canImport(UIKit) && (os(iOS) || os(tvOS))
+#if canImport(SwiftUI) && ((canImport(UIKit) && (os(iOS) || os(tvOS))) || (canImport(AppKit) && os(macOS)))
 import SwiftUI
-import UIKit
 
-/// Plain inline text ad for SwiftUI — no card, border, or box.
+/// Plain inline text ad for SwiftUI on iOS, tvOS, and macOS — no card, border, or box.
 ///
-/// Renders as plain `Text` with only the brand name hyperlinked and automatic
-/// viewability/impression tracking. When `prefix` is provided, it renders directly
-/// above the sponsored text so impression and viewability bounds measure only the ad.
+/// Renders as plain `Text` with either the brand name (default) or the full ad sentence
+/// hyperlinked and automatic viewability/impression tracking. When `prefix` is provided,
+/// it renders directly above the sponsored text so impression and viewability bounds
+/// measure only the ad.
 @MainActor
 public struct GravityInlineAd: View {
     private let ad: AdResponse?
@@ -167,6 +220,7 @@ public struct GravityInlineAd: View {
     private let separator: String
     private let showLabel: Bool
     private let labelText: String
+    private let linkMode: InlineLinkMode?
 
     public init(
         ad: AdResponse?,
@@ -174,7 +228,8 @@ public struct GravityInlineAd: View {
         prefix: String? = nil,
         separator: String = " ",
         showLabel: Bool = true,
-        labelText: String = "Sponsored"
+        labelText: String = "Sponsored",
+        linkMode: InlineLinkMode? = nil
     ) {
         self.ad = ad
         self.gravity = gravity
@@ -182,16 +237,23 @@ public struct GravityInlineAd: View {
         self.separator = separator
         self.showLabel = showLabel
         self.labelText = labelText
+        self.linkMode = linkMode
     }
 
     public var body: some View {
-        let hasAd = ad != nil && GravityInlineAdFormat.split(ad, showLabel: showLabel, labelText: labelText) != nil
+        let hasAd = ad != nil && GravityInlineAdFormat.split(
+            ad,
+            showLabel: showLabel,
+            labelText: labelText,
+            linkMode: linkMode
+        ) != nil
         let adAttributed = GravityInlineAdFormat.attributedString(
             for: ad,
             prefix: nil,
             separator: separator,
             showLabel: showLabel,
-            labelText: labelText
+            labelText: labelText,
+            linkMode: linkMode
         )
         Group {
             if let ad, hasAd {

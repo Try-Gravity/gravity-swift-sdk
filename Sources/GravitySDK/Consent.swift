@@ -30,6 +30,11 @@ public struct ConsentSignal: Sendable, Equatable {
     public var gpp: String?
     /// GPP section ids that apply to this request, e.g. `[7, 8]`.
     public var gppSid: [Int]?
+    /// Request zero data retention for this request (drop raw conversation
+    /// messages and derived text from Gravity storage sinks). Honored for
+    /// allowlisted publishers; pair with `gpc: true` to also suppress
+    /// cross-context tracking and identifiers.
+    public var zdr: Bool?
 
     public init(
         gdprApplies: Bool? = nil,
@@ -37,7 +42,8 @@ public struct ConsentSignal: Sendable, Equatable {
         usPrivacy: String? = nil,
         gpc: Bool? = nil,
         gpp: String? = nil,
-        gppSid: [Int]? = nil
+        gppSid: [Int]? = nil,
+        zdr: Bool? = nil
     ) {
         self.gdprApplies = gdprApplies
         self.tcfString = tcfString
@@ -45,6 +51,7 @@ public struct ConsentSignal: Sendable, Equatable {
         self.gpc = gpc
         self.gpp = gpp
         self.gppSid = gppSid
+        self.zdr = zdr
     }
 
     /// Read the standard IAB CMP keys from `UserDefaults`.
@@ -120,6 +127,7 @@ public struct ConsentSignal: Sendable, Equatable {
         if let gpc { dict["gpc"] = gpc }
         if let gpp { dict["gpp"] = gpp }
         if let gppSid { dict["gppSid"] = gppSid }
+        if let zdr { dict["zdr"] = zdr }
         return dict
     }
 }
